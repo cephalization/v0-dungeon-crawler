@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dungeon Crawler</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #1a1a1a;
+            color: #fff;
+            font-family: 'Courier New', monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        
+        canvas {
+            border: 2px solid #444;
+            background: #000;
+        }
+        
+        .ui {
+            margin-top: 20px;
+            display: flex;
+            gap: 30px;
+            flex-wrap: wrap;
+        }
+        
+        .panel {
+            background: #2a2a2a;
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #444;
+        }
+        
+        .health-bar {
+            width: 200px;
+            height: 20px;
+            background: #444;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        
+        .health-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #ff4444, #ff8844);
+            transition: width 0.3s ease;
+        }
+        
+        .inventory-slot {
+            display: inline-block;
+            width: 40px;
+            height: 40px;
+            background: #333;
+            border: 1px solid #555;
+            text-align: center;
+            line-height: 40px;
+            margin: 2px;
+            border-radius: 4px;
+        }
+        
+        .inventory-slot.filled {
+            background: #4a4a4a;
+            border-color: #777;
+        }
+        
+        .controls {
+            text-align: center;
+            margin-top: 15px;
+            font-size: 14px;
+            color: #aaa;
+        }
+        
+        .game-over {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: #2a2a2a;
+            padding: 30px;
+            border-radius: 10px;
+            border: 2px solid #666;
+            text-align: center;
+            display: none;
+        }
+        
+        button {
+            background: #444;
+            color: #fff;
+            border: 1px solid #666;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-family: inherit;
+            margin-top: 10px;
+        }
+        
+        button:hover {
+            background: #555;
+        }
+    </style>
+</head>
+<body>
+    <h1>🏰 Dungeon Crawler</h1>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    
+    <div class="ui">
+        <div class="panel">
+            <h3>Player Status</h3>
+            <div>Level: <span id="level">1</span></div>
+            <div>Health: <span id="health">100</span>/<span id="maxHealth">100</span></div>
+            <div class="health-bar">
+                <div class="health-fill" id="healthFill" style="width: 100%"></div>
+            </div>
+            <div>Attack: <span id="attack">10</span></div>
+            <div>Defense: <span id="defense">5</span></div>
+        </div>
+        
+        <div class="panel">
+            <h3>Inventory</h3>
+            <div>Weapon: <span class="inventory-slot" id="weapon">⚔️</span></div>
+            <div>Armor: 
+                <span class="inventory-slot" id="armor1">🛡️</span>
+                <span class="inventory-slot" id="armor2"></span>
+            </div>
+            <div>Potions: 
+                <span class="inventory-slot" id="potion1">🧪</span>
+                <span class="inventory-slot" id="potion2">🧪</span>
+            </div>
+        </div>
+        
+        <div class="panel">
+            <h3>Game Log</h3>
+            <div id="gameLog" style="width: 300px; height: 120px; overflow-y: auto; font-size: 12px;"></div>
+        </div>
+    </div>
+    
+    <div class="controls">
+        Use WASD or Arrow Keys to move • Space to use potion • Enter to go through door
+    </div>
+    
+    <div class="game-over" id="gameOver">
+        <h2>Game Over!</h2>
+        <p>You reached level <span id="finalLevel"></span></p>
+        <button onclick="restartGame()">Play Again</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Game constants
+        const CELL_SIZE = 32;
+        const GRID_WIDTH = Math.floor(canvas.width / CELL_SIZE);
+        const GRID_HEIGHT = Math.floor(canvas.height / CELL_SIZE);
+        
+        // Game state
+        let game = {
+            level: 1,
+            player: {
+                x: 1,
+                y: 1,
+                health: 100,
+                maxHealth: 100,
+                attack: 10,
+                defense: 5,
+                inventory: {
+                    weapon: { name: 'Rusty Sword', attack: 5, emoji: '⚔️' },
+                    armor: [
+                        { name: 'Leather Armor', defense: 3, emoji: '🛡️' },
+                        null
+                    ],
+                    potions: [
+                        { name: 'Health Potion', heal: 30, emoji: '🧪' },
+                        { name: 'Health Potion', heal: 30, emoji: '🧪' }
+                    ]
+                }
+            },
+            dungeon: [],
+            enemies: [],
+            treasures: [],
+            door: { x: 0, y: 0 }
+        };
+        
+        // Item templates
+        const WEAPONS = [
+            { name: 'Iron Sword', attack: 8, emoji: '⚔️' },
+            { name: 'Steel Blade', attack: 12, emoji: '🗡️' },
+            { name: 'Magic Sword', attack: 15, emoji: '✨' },
+            { name: 'Dragon Slayer', attack: 20, emoji: '🐉' }
+        ];
+        
+        const ARMOR = [
+            { name: 'Chain Mail', defense: 5, emoji: '🛡️' },
+            { name: 'Plate Armor', defense: 8, emoji: '🛡️' },
+            { name: 'Magic Robe', defense: 10, emoji: '👘' },
+            { name: 'Dragon Scale', defense: 15, emoji: '🐲' }
+        ];
+        
+        const POTIONS = [
+            { name: 'Health Potion', heal: 30, emoji: '🧪' },
+            { name: 'Greater Heal', heal: 50, emoji: '🧪' },
+            { name: 'Max Health+', heal: 0, maxHealthBonus: 20, emoji: '💊' }
+        ];
+        
+        // Enemy templates
+        const ENEMY_TYPES = [
+            { name: 'Rat', health: 15, attack: 3, defense: 1, emoji: '🐀', xp: 5 },
+            { name: 'Goblin', health: 25, attack: 6, defense: 2, emoji: '👹', xp: 10 },
+            { name: 'Orc', health: 40, attack: 10, defense: 4, emoji: '👺', xp: 15 },
+            { name: 'Skeleton', health: 30, attack: 8, defense: 3, emoji: '💀', xp: 12 },
+            { name: 'Troll', health: 60, attack: 15, defense: 6, emoji: '👹', xp: 25 },
+            { name: 'Dragon', health: 100, attack: 25, defense: 10, emoji: '🐉', xp: 50 }
+        ];
+        
+        function generateDungeon() {
+            // Initialize with walls
+            game.dungeon = Array(GRID_HEIGHT).fill().map(() => Array(GRID_WIDTH).fill('wall'));
+            
+            // Create rooms using simple algorithm
+            const rooms = [];
+            const numRooms = 4 + Math.floor(Math.random() * 3);
+            
+            for (let i = 0; i < numRooms; i++) {
+                const width = 4 + Math.floor(Math.random() * 6);
+                const height = 4 + Math.floor(Math.random() * 6);
+                const x = Math.floor(Math.random() * (GRID_WIDTH - width - 2)) + 1;
+                const y = Math.floor(Math.random() * (GRID_HEIGHT - height - 2)) + 1;
+                
+                rooms.push({ x, y, width, height });
+                
+                // Carve out room
+                for (let ry = y; ry < y + height; ry++) {
+                    for (let rx = x; rx < x + width; rx++) {
+                        game.dungeon[ry][rx] = 'floor';
+                    }
+                }
+            }
+            
+            // Connect rooms with corridors
+            for (let i = 1; i < rooms.length; i++) {
+                const prev = rooms[i - 1];
+                const curr = rooms[i];
+                
+                const prevCenterX = prev.x + Math.floor(prev.width / 2);
+                const prevCenterY = prev.y + Math.floor(prev.height / 2);
+                const currCenterX = curr.x + Math.floor(curr.width / 2);
+                const currCenterY = curr.y + Math.floor(curr.height / 2);
+                
+                // Horizontal corridor
+                const startX = Math.min(prevCenterX, currCenterX);
+                const endX = Math.max(prevCenterX, currCenterX);
+                for (let x = startX; x <= endX; x++) {
+                    game.dungeon[prevCenterY][x] = 'floor';
+                }
+                
+                // Vertical corridor
+                const startY = Math.min(prevCenterY, currCenterY);
+                const endY = Math.max(prevCenterY, currCenterY);
+                for (let y = startY; y <= endY; y++) {
+                    game.dungeon[y][currCenterX] = 'floor';
+                }
+            }
+            
+            // Place player in first room
+            game.player.x = rooms[0].x + 1;
+            game.player.y = rooms[0].y + 1;
+            
+            // Place door in last room
+            const lastRoom = rooms[rooms.length - 1];
+            game.door.x = lastRoom.x + lastRoom.width - 2;
+            game.door.y = lastRoom.y + lastRoom.height - 2;
+            
+            // Place enemies
+            game.enemies = [];
+            const numEnemies = 3 + Math.floor(game.level / 2);
+            for (let i = 0; i < numEnemies; i++) {
+                let x, y;
+                do {
+                    x = Math.floor(Math.random() * GRID_WIDTH);
+                    y = Math.floor(Math.random() * GRID_HEIGHT);
+                } while (game.dungeon[y][x] !== 'floor' || (x === game.player.x && y === game.player.y) || (x === game.door.x && y === game.door.y));
+                
+                const enemyType = ENEMY_TYPES[Math.min(Math.floor(game.level / 2), ENEMY_TYPES.length - 1)];
+                const levelMultiplier = 1 + (game.level - 1) * 0.3;
+                
+                game.enemies.push({
+                    x, y,
+                    ...enemyType,
+                    health: Math.floor(enemyType.health * levelMultiplier),
+                    maxHealth: Math.floor(enemyType.health * levelMultiplier),
+                    attack: Math.floor(enemyType.attack * levelMultiplier),
+                    defense: Math.floor(enemyType.defense * levelMultiplier)
+                });
+            }
+            
+            // Place treasures
+            game.treasures = [];
+            const numTreasures = 2 + Math.floor(Math.random() * 3);
+            for (let i = 0; i < numTreasures; i++) {
+                let x, y;
+                do {
+                    x = Math.floor(Math.random() * GRID_WIDTH);
+                    y = Math.floor(Math.random() * GRID_HEIGHT);
+                } while (game.dungeon[y][x] !== 'floor' || 
+                         (x === game.player.x && y === game.player.y) || 
+                         (x === game.door.x && y === game.door.y) ||
+                         game.enemies.some(e => e.x === x && e.y === y) ||
+                         game.treasures.some(t => t.x === x && t.y === y));
+                
+                // Random treasure type
+                const rand = Math.random();
+                let treasure;
+                if (rand < 0.4) {
+                    treasure = { ...WEAPONS[Math.min(Math.floor(game.level / 2), WEAPONS.length - 1)], type: 'weapon' };
+                } else if (rand < 0.7) {
+                    treasure = { ...ARMOR[Math.min(Math.floor(game.level / 2), ARMOR.length - 1)], type: 'armor' };
+                } else {
+                    treasure = { ...POTIONS[Math.min(Math.floor(game.level / 3), POTIONS.length - 1)], type: 'potion' };
+                }
+                
+                game.treasures.push({ x, y, ...treasure });
+            }
+        }
+        
+        function movePlayer(dx, dy) {
+            const newX = game.player.x + dx;
+            const newY = game.player.y + dy;
+            
+            // Check bounds
+            if (newX < 0 || newX >= GRID_WIDTH || newY < 0 || newY >= GRID_HEIGHT) return;
+            
+            // Check walls
+            if (game.dungeon[newY][newX] === 'wall') return;
+            
+            // Check for enemy collision
+            const enemy = game.enemies.find(e => e.x === newX && e.y === newY);
+            if (enemy) {
+                combat(enemy);
+                return;
+            }
+            
+            // Move player
+            game.player.x = newX;
+            game.player.y = newY;
+            
+            // Check for treasure
+            const treasureIndex = game.treasures.findIndex(t => t.x === newX && t.y === newY);
+            if (treasureIndex !== -1) {
+                const treasure = game.treasures[treasureIndex];
+                collectTreasure(treasure);
+                game.treasures.splice(treasureIndex, 1);
+            }
+            
+            // Move enemies
+            moveEnemies();
+        }
+        
+        function combat(enemy) {
+            const playerAttack = game.player.attack + (game.player.inventory.weapon?.attack || 0);
+            const playerDefense = game.player.defense + 
+                (game.player.inventory.armor[0]?.defense || 0) + 
+                (game.player.inventory.armor[1]?.defense || 0);
+            
+            // Player attacks enemy
+            const damageToEnemy = Math.max(1, playerAttack - enemy.defense);
+            enemy.health -= damageToEnemy;
+            logMessage(`You hit ${enemy.name} for ${damageToEnemy} damage!`);
+            
+            if (enemy.health <= 0) {
+                logMessage(`${enemy.name} defeated!`);
+                const index = game.enemies.indexOf(enemy);
+                game.enemies.splice(index, 1);
+                return;
+            }
+            
+            // Enemy attacks player
+            const damageToPlayer = Math.max(1, enemy.attack - playerDefense);
+            game.player.health -= damageToPlayer;
+            logMessage(`${enemy.name} hits you for ${damageToPlayer} damage!`);
+            
+            if (game.player.health <= 0) {
+                gameOver();
+            }
+        }
+        
+        function moveEnemies() {
+            game.enemies.forEach(enemy => {
+                // Simple AI: move towards player if close
+                const dx = game.player.x - enemy.x;
+                const dy = game.player.y - enemy.y;
+                const distance = Math.abs(dx) + Math.abs(dy);
+                
+                if (distance <= 3 && Math.random() < 0.7) {
+                    const moveX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+                    const moveY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+                    
+                    const newX = enemy.x + (Math.random() < 0.5 ? moveX : 0);
+                    const newY = enemy.y + (Math.random() < 0.5 ? moveY : 0);
+                    
+                    if (newX >= 0 && newX < GRID_WIDTH && newY >= 0 && newY < GRID_HEIGHT &&
+                        game.dungeon[newY][newX] === 'floor' &&
+                        !game.enemies.some(e => e !== enemy && e.x === newX && e.y === newY) &&
+                        !(newX === game.player.x && newY === game.player.y)) {
+                        enemy.x = newX;
+                        enemy.y = newY;
+                    }
+                }
+            });
+        }
+        
+        function collectTreasure(treasure) {
+            if (treasure.type === 'weapon') {
+                game.player.inventory.weapon = treasure;
+                logMessage(`Found ${treasure.name}!`);
+            } else if (treasure.type === 'armor') {
+                if (!game.player.inventory.armor[0]) {
+                    game.player.inventory.armor[0] = treasure;
+                } else if (!game.player.inventory.armor[1]) {
+                    game.player.inventory.armor[1] = treasure;
+                } else {
+                    // Replace weakest armor
+                    if (game.player.inventory.armor[0].defense < treasure.defense) {
+                        game.player.inventory.armor[0] = treasure;
+                    } else if (game.player.inventory.armor[1].defense < treasure.defense) {
+                        game.player.inventory.armor[1] = treasure;
+                    }
+                }
+                logMessage(`Found ${treasure.name}!`);
+            } else if (treasure.type === 'potion') {
+                if (!game.player.inventory.potions[0]) {
+                    game.player.inventory.potions[0] = treasure;
+                } else if (!game.player.inventory.potions[1]) {
+                    game.player.inventory.potions[1] = treasure;
+                } else {
+                    logMessage(`Inventory full! Couldn't pick up ${treasure.name}`);
+                    return;
+                }
+                logMessage(`Found ${treasure.name}!`);
+            }
+        }
+        
+        function usePotion() {
+            const potion = game.player.inventory.potions[0] || game.player.inventory.potions[1];
+            if (!potion) {
+                logMessage("No potions available!");
+                return;
+            }
+            
+            if (potion.heal > 0) {
+                game.player.health = Math.min(game.player.maxHealth, game.player.health + potion.heal);
+                logMessage(`Used ${potion.name}! Healed ${potion.heal} HP`);
+            }
+            
+            if (potion.maxHealthBonus) {
+                game.player.maxHealth += potion.maxHealthBonus;
+                game.player.health += potion.maxHealthBonus;
+                logMessage(`Max health increased by ${potion.maxHealthBonus}!`);
+            }
+            
+            // Remove potion
+            if (game.player.inventory.potions[0] === potion) {
+                game.player.inventory.potions[0] = null;
+            } else {
+                game.player.inventory.potions[1] = null;
+            }
+        }
+        
+        function nextLevel() {
+            if (game.player.x === game.door.x && game.player.y === game.door.y) {
+                game.level++;
+                logMessage(`Entering level ${game.level}...`);
+                generateDungeon();
+            }
+        }
+        
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw dungeon
+            for (let y = 0; y < GRID_HEIGHT; y++) {
+                for (let x = 0; x < GRID_WIDTH; x++) {
+                    const cell = game.dungeon[y][x];
+                    ctx.fillStyle = cell === 'wall' ? '#333' : '#111';
+                    ctx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                    
+                    if (cell === 'wall') {
+                        ctx.fillStyle = '#666';
+                        ctx.font = '20px monospace';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('█', x * CELL_SIZE + CELL_SIZE/2, y * CELL_SIZE + CELL_SIZE/2 + 7);
+                    }
+                }
+            }
+            
+            // Draw door
+            ctx.font = '24px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('🚪', game.door.x * CELL_SIZE + CELL_SIZE/2, game.door.y * CELL_SIZE + CELL_SIZE/2 + 8);
+            
+            // Draw treasures
+            game.treasures.forEach(treasure => {
+                ctx.fillText(treasure.emoji, treasure.x * CELL_SIZE + CELL_SIZE/2, treasure.y * CELL_SIZE + CELL_SIZE/2 + 8);
+            });
+            
+            // Draw enemies
+            game.enemies.forEach(enemy => {
+                ctx.fillText(enemy.emoji, enemy.x * CELL_SIZE + CELL_SIZE/2, enemy.y * CELL_SIZE + CELL_SIZE/2 + 8);
+                
+                // Health bar for enemies
+                if (enemy.health < enemy.maxHealth) {
+                    const barWidth = CELL_SIZE - 4;
+                    const barHeight = 4;
+                    const healthPercent = enemy.health / enemy.maxHealth;
+                    
+                    ctx.fillStyle = '#444';
+                    ctx.fillRect(enemy.x * CELL_SIZE + 2, enemy.y * CELL_SIZE + 2, barWidth, barHeight);
+                    ctx.fillStyle = '#ff4444';
+                    ctx.fillRect(enemy.x * CELL_SIZE + 2, enemy.y * CELL_SIZE + 2, barWidth * healthPercent, barHeight);
+                }
+            });
+            
+            // Draw player
+            ctx.fillStyle = '#4CAF50';
+            ctx.fillText('🧙‍♂️', game.player.x * CELL_SIZE + CELL_SIZE/2, game.player.y * CELL_SIZE + CELL_SIZE/2 + 8);
+        }
+        
+        function updateUI() {
+            document.getElementById('level').textContent = game.level;
+            document.getElementById('health').textContent = game.player.health;
+            document.getElementById('maxHealth').textContent = game.player.maxHealth;
+            document.getElementById('attack').textContent = game.player.attack + (game.player.inventory.weapon?.attack || 0);
+            document.getElementById('defense').textContent = game.player.defense + 
+                (game.player.inventory.armor[0]?.defense || 0) + 
+                (game.player.inventory.armor[1]?.defense || 0);
+            
+            const healthPercent = (game.player.health / game.player.maxHealth) * 100;
+            document.getElementById('healthFill').style.width = healthPercent + '%';
+            
+            // Update inventory display
+            document.getElementById('weapon').textContent = game.player.inventory.weapon?.emoji || '';
+            document.getElementById('armor1').textContent = game.player.inventory.armor[0]?.emoji || '';
+            document.getElementById('armor2').textContent = game.player.inventory.armor[1]?.emoji || '';
+            document.getElementById('potion1').textContent = game.player.inventory.potions[0]?.emoji || '';
+            document.getElementById('potion2').textContent = game.player.inventory.potions[1]?.emoji || '';
+            
+            // Update inventory slot styling
+            document.getElementById('weapon').className = 'inventory-slot' + (game.player.inventory.weapon ? ' filled' : '');
+            document.getElementById('armor1').className = 'inventory-slot' + (game.player.inventory.armor[0] ? ' filled' : '');
+            document.getElementById('armor2').className = 'inventory-slot' + (game.player.inventory.armor[1] ? ' filled' : '');
+            document.getElementById('potion1').className = 'inventory-slot' + (game.player.inventory.potions[0] ? ' filled' : '');
+            document.getElementById('potion2').className = 'inventory-slot' + (game.player.inventory.potions[1] ? ' filled' : '');
+        }
+        
+        function logMessage(message) {
+            const log = document.getElementById('gameLog');
+            log.innerHTML += message + '<br>';
+            log.scrollTop = log.scrollHeight;
+        }
+        
+        function gameOver() {
+            document.getElementById('finalLevel').textContent = game.level;
+            document.getElementById('gameOver').style.display = 'block';
+        }
+        
+        function restartGame() {
+            document.getElementById('gameOver').style.display = 'none';
+            game = {
+                level: 1,
+                player: {
+                    x: 1,
+                    y: 1,
+                    health: 100,
+                    maxHealth: 100,
+                    attack: 10,
+                    defense: 5,
+                    inventory: {
+                        weapon: { name: 'Rusty Sword', attack: 5, emoji: '⚔️' },
+                        armor: [
+                            { name: 'Leather Armor', defense: 3, emoji: '🛡️' },
+                            null
+                        ],
+                        potions: [
+                            { name: 'Health Potion', heal: 30, emoji: '🧪' },
+                            { name: 'Health Potion', heal: 30, emoji: '🧪' }
+                        ]
+                    }
+                },
+                dungeon: [],
+                enemies: [],
+                treasures: [],
+                door: { x: 0, y: 0 }
+            };
+            document.getElementById('gameLog').innerHTML = '';
+            generateDungeon();
+            logMessage('Welcome to the dungeon! Find treasures and reach the door to advance.');
+        }
+        
+        // Event listeners
+        document.addEventListener('keydown', (e) => {
+            switch(e.key.toLowerCase()) {
+                case 'w':
+                case 'arrowup':
+                    movePlayer(0, -1);
+                    break;
+                case 's':
+                case 'arrowdown':
+                    movePlayer(0, 1);
+                    break;
+                case 'a':
+                case 'arrowleft':
+                    movePlayer(-1, 0);
+                    break;
+                case 'd':
+                case 'arrowright':
+                    movePlayer(1, 0);
+                    break;
+                case ' ':
+                    e.preventDefault();
+                    usePotion();
+                    break;
+                case 'enter':
+                    nextLevel();
+                    break;
+            }
+        });
+        
+        // Game loop
+        function gameLoop() {
+            render();
+            updateUI();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Initialize game
+        generateDungeon();
+        logMessage('Welcome to the dungeon! Find treasures and reach the door to advance.');
+        gameLoop();
+    </script>
+</body>
+</html>

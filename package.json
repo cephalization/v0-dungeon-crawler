@@ -1,0 +1,14 @@
+{
+  "name": "v0-dungeon-crawler",
+  "version": "1.0.0",
+  "description": "AI generated dungeon crawler",
+  "main": "index.html",
+  "scripts": {
+    "start": "npx -y http-server -p 3000",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "homepage": "https://v0.app/chat/ascii-dungeon-crawler-game-dDm0VIqLOxD",
+  "license": "MIT"
+}
